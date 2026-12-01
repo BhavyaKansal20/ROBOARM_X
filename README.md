@@ -12,7 +12,7 @@
 
 ---
 
-**ROBOARM X** is a real-time 3D robotic-arm simulation, motion-planning, and closed-loop control studio designed around a single shared object-oriented model (`RobotModel`) and hardware-agnostic backend interface (`RobotBackend`). Conceived and engineered by **Bhavya Kansal** (Technical Lead, Founder of MultiModex AI) alongside the **ROBOARM X Project Team**, the platform combines **Apple Metal-backed OpenGL 4.1 CAD rendering**, **PyBullet rigid-body physics**, **analytical & numerical IK**, **RRT/RRT\* collision-free planning**, **live Matplotlib error telemetry**, and a **safety-gated local Ollama AI copilot**.
+**ROBOARM X** is a real-time 3D robotic-arm simulation, motion-planning, and closed-loop control studio designed around a single shared object-oriented model (`RobotModel`) and hardware-agnostic backend interface (`RobotBackend`). Conceived and engineered by **Bhavya Kansal** (Technical Lead) alongside the **ROBOARM X Project Team**, the platform combines **Apple Metal-backed OpenGL 4.1 CAD rendering**, **PyBullet rigid-body physics**, **analytical & numerical IK**, **RRT/RRT\* collision-free planning**, **live Matplotlib error telemetry**, and a **safety-gated local Ollama AI copilot**.
 
 ---
 
@@ -157,7 +157,7 @@ All simulation, kinematics, trajectory, controller, and sequencer workflows work
 
 ## Developer Team
 
-Built for **Object-Oriented Programming Using Python** under the supervision of **Ms. Vubhuti Sharma**:
+Built for **Object-Oriented Programming Using Python** under the supervision of **Miss Vibhuti Sharma**:
 
 | Member | Roll Number | Role |
 |---|---|---|

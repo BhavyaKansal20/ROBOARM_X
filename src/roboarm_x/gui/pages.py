@@ -218,7 +218,7 @@ class DeveloperTeamPage(QScrollArea):
         t = QLabel("Developer Team — ROBOARM X Project Team")
         t.setStyleSheet("color: #f4f7fc; font-size: 20px; font-weight: 700; background: transparent;")
         s = QLabel(
-            "Object-Oriented Programming Using Python  •  Lab Instructor: Ms. Vubhuti Sharma  •  "
+            "Object-Oriented Programming Using Python  •  Lab Instructor: Miss Vibhuti Sharma  •  "
             "GitHub: github.com/BhavyaKansal20/ROBOARM_X"
         )
         s.setStyleSheet("color: #9cb0c9; font-size: 13px; background: transparent;")
@@ -235,7 +235,7 @@ class DeveloperTeamPage(QScrollArea):
         members = [
             (
                 "Bhavya Kansal",
-                "Roll No: 1025250279  •  Technical Lead & Creator (Founder, MultiModex AI)",
+                "Roll No: 1025250279  •  Technical Lead & Creator",
                 True,
                 "<p><b>Assigned Role:</b> Core Python OOP architecture, all robotics modeling and kinematics "
                 "(FK, analytical 2R &amp; numerical DLS/6D IK, geometric Jacobian, singularity &amp; workspace analysis), "
@@ -299,7 +299,7 @@ class DeveloperTeamPage(QScrollArea):
 
         mentor_card = _card(
             "Academic Supervision & Licensing",
-            "<p><b>Lab Instructor:</b> Ms. Vubhuti Sharma — Object-Oriented Programming Using Python Lab.</p>"
+            "<p><b>Lab Instructor:</b> Miss Vibhuti Sharma — Object-Oriented Programming Using Python Lab.</p>"
             "<p><b>Repository &amp; Documentation:</b> Maintained by Bhavya Kansal under the project repository "
             "<a style='color:#60aeff;' href='https://github.com/BhavyaKansal20/ROBOARM_X'>BhavyaKansal20/ROBOARM_X</a>, "
             "with complete case study notes exported in <i>Project_CaseStudy.pdf</i>.</p>",
