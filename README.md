@@ -13,7 +13,7 @@
 
 ---
 
-**ROBOARM X** is a real-time 3D robotic-arm simulation, motion-planning, and closed-loop control studio designed around a single shared object-oriented model (`RobotModel`) and hardware-agnostic backend interface (`RobotBackend`). Conceived and engineered by **Bhavya Kansal** (Technical Lead) alongside the **ROBOARM X Project Team**, the platform combines **Apple Metal-backed OpenGL 4.1 CAD rendering** (plus a **60 FPS Three.js WebGL 2 Browser Studio** hosted live on Hugging Face Spaces), **PyBullet rigid-body physics**, **analytical & numerical IK**, **RRT/RRT\* collision-free planning**, **live error telemetry**, and a **safety-gated local AI copilot**.
+**ROBOARM X** is a real-time 3D robotic-arm simulation, motion-planning, and closed-loop control studio designed around a single shared object-oriented model (`RobotModel`) and hardware-agnostic backend interface (`RobotBackend`). Conceived and engineered by **Bhavya Kansal** (Technical Lead) the platform combines **Apple Metal-backed OpenGL 4.1 CAD rendering** (plus a **60 FPS Three.js WebGL 2 Browser Studio** hosted live on Hugging Face Spaces), **PyBullet rigid-body physics**, **analytical & numerical IK**, **RRT/RRT\* collision-free planning**, **live error telemetry**, and a **safety-gated local AI copilot**.
 
 ---
 
@@ -155,19 +155,6 @@ ollama pull qwen2.5:3b
 export ROBOARM_OLLAMA_MODEL="qwen2.5:3b"
 ```
 All simulation, kinematics, trajectory, controller, and sequencer workflows work 100% offline without Ollama running.
-
----
-
-## Developer Team
-
-Built for **Object-Oriented Programming Using Python** under the supervision of **Miss Vibhuti Sharma**:
-
-| Member | Roll Number | Role |
-|---|---|---|
-| **Bhavya Kansal** | 1025250279 | Technical Lead — OOP architecture, robotics math/IK/dynamics, OpenGL 4.1 3D engine, GUI, AI safety gate &amp; testing |
-| **Tanish Jindal** | 1025250165 | GUI &amp; Testing Support — UI widget layout checks and interactive validation |
-| **Saksham Singla** | 1025250219 | Testing &amp; Records Support — Joint limit/reachability verification and screenshot logs |
-| **Gadiraju Vishnu Raju** | 1025250276 | Documentation &amp; Demo Support — Setup instructions, demo checklist, and observation reports |
 
 ---
 
