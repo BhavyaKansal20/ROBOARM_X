@@ -624,7 +624,7 @@ def control_experiment(req: ControlExperimentRequest, x_session_id: str = Header
 def workspace_cloud(x_session_id: str = Header(default="default")) -> dict[str, Any]:
     session = _sessions.get(x_session_id)
     with session.lock:
-        pts = sample_workspace(session.robot.spec, sample_count=1600, seed=7)
+        pts = sample_workspace(session.robot.spec, sample_count=2000, seed=7)
         return {"points": pts.tolist()}
 
 

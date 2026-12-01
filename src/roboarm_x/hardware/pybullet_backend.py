@@ -39,6 +39,8 @@ class PyBulletBackend(SimulationBackend):
         self._last_target = list(robot.joint_targets)
         self._gripper_opened = False
         self._torque_mode = False
+        self._tool_link_index: int | None = None
+        self._grasp_constraints: dict[int, int] = {}
         self._demo_objects: list[tuple[int, tuple[float, float, float], tuple[float, float, float]]] = []
 
     def connect(self) -> None:
@@ -117,6 +119,7 @@ class PyBulletBackend(SimulationBackend):
         self._arm_joint_ids.clear()
         self._gripper_joint_ids.clear()
         self._movable_joint_ids.clear()
+        self._tool_link_index = None
 
         for joint_id in range(
             self._p.getNumJoints(
@@ -131,7 +134,11 @@ class PyBulletBackend(SimulationBackend):
             )
 
             joint_name = info[1].decode("utf-8")
+            link_name = info[12].decode("utf-8")
             joint_type = info[2]
+
+            if link_name == "tool_flange" or joint_name == "tool_mount":
+                self._tool_link_index = joint_id
 
             if joint_type in (
                 self._p.JOINT_REVOLUTE,
@@ -176,7 +183,98 @@ class PyBulletBackend(SimulationBackend):
             basePosition=(0.48, -0.25, 0.055),
             physicsClientId=self._client_id,
         )
+        self._p.changeDynamics(
+            body_id,
+            -1,
+            lateralFriction=1.2,
+            spinningFriction=0.2,
+            rollingFriction=0.05,
+            physicsClientId=self._client_id,
+        )
         self._demo_objects.append((body_id, half_extents, color))
+
+    def _release_grasp_constraints(self) -> None:
+        if self._client_id is None:
+            self._grasp_constraints.clear()
+            return
+        for cid in self._grasp_constraints.values():
+            try:
+                self._p.removeConstraint(cid, physicsClientId=self._client_id)
+            except Exception:
+                pass
+        self._grasp_constraints.clear()
+
+    def _try_attach_demo_object(self) -> None:
+        if (
+            not self.connected
+            or self._client_id is None
+            or self._robot_id is None
+            or self._tool_link_index is None
+            or self._gripper_opened
+            or not self._demo_objects
+        ):
+            return
+        link_state = self._p.getLinkState(
+            self._robot_id,
+            self._tool_link_index,
+            computeForwardKinematics=True,
+            physicsClientId=self._client_id,
+        )
+        pos = link_state[4]
+        orn = link_state[5]
+        rot = np.asarray(self._p.getMatrixFromQuaternion(orn), dtype=float).reshape(3, 3)
+        pinch = np.asarray(pos, dtype=float) + rot @ np.array([0.115, 0.0, 0.0], dtype=float)
+        for body_id, _, _ in self._demo_objects:
+            if body_id in self._grasp_constraints:
+                continue
+            obj_pos, _ = self._p.getBasePositionAndOrientation(body_id, physicsClientId=self._client_id)
+            if float(np.linalg.norm(pinch - np.asarray(obj_pos, dtype=float))) <= 0.125:
+                cid = self._p.createConstraint(
+                    parentBodyUniqueId=self._robot_id,
+                    parentLinkIndex=self._tool_link_index,
+                    childBodyUniqueId=body_id,
+                    childLinkIndex=-1,
+                    jointType=self._p.JOINT_FIXED,
+                    jointAxis=(0.0, 0.0, 0.0),
+                    parentFramePosition=(0.115, 0.0, 0.0),
+                    childFramePosition=(0.0, 0.0, 0.0),
+                    physicsClientId=self._client_id,
+                )
+                self._p.changeConstraint(cid, maxForce=250.0, physicsClientId=self._client_id)
+                self._grasp_constraints[body_id] = int(cid)
+
+    def _sync_held_objects_to_tool(self) -> None:
+        if (
+            not self.connected
+            or self._client_id is None
+            or self._robot_id is None
+            or self._tool_link_index is None
+            or not self._grasp_constraints
+        ):
+            return
+        link_state = self._p.getLinkState(
+            self._robot_id,
+            self._tool_link_index,
+            computeForwardKinematics=True,
+            physicsClientId=self._client_id,
+        )
+        pos, orn = link_state[4], link_state[5]
+        rot = np.asarray(self._p.getMatrixFromQuaternion(orn), dtype=float).reshape(3, 3)
+        pinch = np.asarray(pos, dtype=float) + rot @ np.array([0.115, 0.0, 0.0], dtype=float)
+        pinch[2] = max(0.045, float(pinch[2]))
+        for body_id in list(self._grasp_constraints):
+            self._p.resetBasePositionAndOrientation(
+                body_id,
+                tuple(float(v) for v in pinch),
+                orn,
+                physicsClientId=self._client_id,
+            )
+            self._p.resetBaseVelocity(
+                body_id,
+                (0.0, 0.0, 0.0),
+                (0.0, 0.0, 0.0),
+                physicsClientId=self._client_id,
+            )
 
     def get_demo_objects(self) -> list[dict]:
         """Return live world poses and geometry metadata for scene objects."""
@@ -195,12 +293,14 @@ class PyBulletBackend(SimulationBackend):
                     "orientation_xyzw": tuple(float(v) for v in orn),
                     "half_extents": half_extents,
                     "color": color,
+                    "held": body_id in self._grasp_constraints,
                 }
             )
         return objects
 
     def reset_demo_objects(self) -> None:
         """Reset interactive scene blocks back to their spawn positions."""
+        self._release_grasp_constraints()
         if not self.connected or self._client_id is None:
             return
         for body_id, _, _ in self._demo_objects:
@@ -218,6 +318,7 @@ class PyBulletBackend(SimulationBackend):
             )
 
     def disconnect(self) -> None:
+        self._release_grasp_constraints()
         if self._client_id is not None:
             self._p.disconnect(
                 physicsClientId=self._client_id
@@ -238,6 +339,9 @@ class PyBulletBackend(SimulationBackend):
         if not self.connected or self._client_id is None:
             return
 
+        if not self._gripper_opened:
+            self._try_attach_demo_object()
+
         for _ in range(max(1, int(steps))):
             self._p.stepSimulation(
                 physicsClientId=self._client_id
@@ -245,9 +349,11 @@ class PyBulletBackend(SimulationBackend):
 
         states = self.read_joint_states()
 
-        self.robot.update_positions(
-            [state.position for state in states]
-        )
+        clamped = [
+            max(j.lower, min(j.upper, float(state.position)))
+            for j, state in zip(self.robot.spec.joints, states)
+        ]
+        self.robot.update_positions(clamped)
 
     def set_joint_targets(
         self,
@@ -316,6 +422,7 @@ class PyBulletBackend(SimulationBackend):
                 velocityGain=1.0,
                 physicsClientId=self._client_id,
             )
+        self._sync_held_objects_to_tool()
 
     def set_joint_torques(self, torques: tuple[float, ...] | list[float]) -> None:
         """Apply raw joint torques/forces for closed-loop controller experiments."""
@@ -374,7 +481,7 @@ class PyBulletBackend(SimulationBackend):
         return tuple(
             JointState(
                 joint.name,
-                float(state[0]),
+                max(joint.lower, min(joint.upper, float(state[0]))),
                 float(state[1]),
                 float(state[3]),
             )
@@ -436,6 +543,8 @@ class PyBulletBackend(SimulationBackend):
 
     def set_gripper(self, opened: bool) -> None:
         self._gripper_opened = bool(opened)
+        if self._gripper_opened:
+            self._release_grasp_constraints()
         if not self.connected or self._client_id is None:
             return
 
@@ -447,11 +556,13 @@ class PyBulletBackend(SimulationBackend):
                 jointIndex=joint_id,
                 controlMode=self._p.POSITION_CONTROL,
                 targetPosition=target,
-                force=40.0,
+                force=60.0,
                 maxVelocity=0.20,
                 positionGain=0.65,
                 physicsClientId=self._client_id,
             )
+        if not self._gripper_opened:
+            self._try_attach_demo_object()
 
     @property
     def gripper_open(self) -> bool:

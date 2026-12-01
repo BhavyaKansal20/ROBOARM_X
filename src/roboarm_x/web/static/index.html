@@ -34,6 +34,7 @@
         <option value="Custom N-DOF">Custom N-DOF</option>
       </select>
       <input id="customDofInput" type="number" min="1" max="12" value="5" class="dof-input hidden" title="Custom DOF (1-12)" />
+      <button id="designerBtn" class="btn" title="Open per-joint Robot Designer">Designer</button>
     </div>
     <div class="topbar-center">
       <span id="activeRobotTitle">Industrial 6-DOF &bull; 6 AXES</span>
@@ -117,7 +118,10 @@
             <div class="lab-card">
               <div class="lab-title-row">
                 <span class="lab-title">INVERSE KINEMATICS TARGET</span>
-                <button id="useEeBtn" class="btn btn-sm">Use EE</button>
+                <div style="display:flex;gap:4px;">
+                  <button id="useEeBtn" class="btn btn-sm">Use EE</button>
+                  <button id="cubeTargetBtn" class="btn btn-sm" title="Aim IK directly above the pickup block">Cube Target</button>
+                </div>
               </div>
               <div class="xyz-grid">
                 <label>X (m)<input id="ikX" type="number" step="0.02" value="0.55" /></label>
@@ -207,7 +211,7 @@
             </div>
 
             <div class="lab-card">
-              <div class="lab-title">TRACKING ERROR &amp; JOINT RESPONSE PLOT</div>
+              <div class="lab-title">MATPLOTLIB TRACKING ERROR PLOT</div>
               <canvas id="ctrlChartCanvas" width="340" height="230" class="chart-canvas"></canvas>
             </div>
 
@@ -215,7 +219,7 @@
               <div class="lab-title">SINGULARITY, DYNAMICS &amp; WORKSPACE</div>
               <div id="singularityReadout" class="val-note">Rank: &mdash; | Cond #: &mdash; | &sigma;_min: &mdash;</div>
               <div id="gravityReadout" class="muted-note">PyBullet Gravity Comp ||g(q)||: &mdash; N&middot;m</div>
-              <button id="workspaceBtn" class="btn full">Toggle 3D Workspace Cloud (1,600 pts)</button>
+              <button id="workspaceBtn" class="btn full">Toggle 3D Workspace Cloud (2k pts)</button>
             </div>
           </div>
         </div>
@@ -236,10 +240,12 @@
             <button id="saveSeqBtn" class="btn btn-sm">Save Seq&hellip;</button>
             <button id="loadSeqBtn" class="btn btn-sm">Load Seq&hellip;</button>
             <button id="clearSeqBtn" class="btn btn-sm">Clear</button>
+            <button id="pickDemoBtn" class="btn btn-sm" title="Load &amp; run a Pick &amp; Place block sequence">Pick Demo</button>
             <label class="inline-check"><input type="checkbox" id="loopSeqCheck" /> Loop</label>
             <input id="loadSeqFile" type="file" accept=".json" class="hidden" />
           </div>
           <div id="actionsList" class="actions-list"></div>
+          <div class="seq-progress"><div id="seqProgressFill" class="seq-progress-fill"></div></div>
           <button id="executeSeqBtn" class="btn execute-btn">EXECUTE</button>
         </div>
 
@@ -347,6 +353,49 @@
       <p><b>Source &amp; Documentation:</b> Hosted publicly on <a href="https://github.com/BhavyaKansal20/ROBOARM_X" target="_blank" rel="noopener">GitHub</a> with complete project architecture and presentation blueprint in <i>Project_CaseStudy.pdf</i>.</p>
     </div>
   </main>
+
+  <!-- Modal: Per-Joint Robot Designer (Matching Desktop RobotDesignerDialog) -->
+  <div id="designerModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="designerTitle">
+    <div class="panel modal-card">
+      <div class="modal-top">
+        <span id="designerTitle" class="lab-title" style="font-size:13px;">ROBOARM X | ROBOT DESIGNER</span>
+        <button id="designerCloseX" class="btn btn-sm">&times;</button>
+      </div>
+      <div class="designer-hdr">
+        <label class="d-field-grow">ROBOT NAME
+          <input id="designerName" type="text" value="Custom Manipulator" />
+        </label>
+        <label>DEGREES OF FREEDOM
+          <input id="designerDof" type="number" min="1" max="12" value="6" />
+        </label>
+        <label class="inline-check" style="margin-top:14px;">
+          <input id="designerGripper" type="checkbox" checked /> Dual-jaw gripper
+        </label>
+      </div>
+      <div class="designer-table-wrap">
+        <table class="designer-table">
+          <thead>
+            <tr>
+              <th>#</th><th>Joint name</th><th>Type</th><th>Axis X</th><th>Axis Y</th><th>Axis Z</th>
+              <th>Lower</th><th>Upper</th><th>Link (m)</th><th>Mass (kg)</th><th>Max vel</th><th>Max force</th>
+            </tr>
+          </thead>
+          <tbody id="designerTbody"></tbody>
+        </table>
+      </div>
+      <p class="muted-note">Revolute limits use radians. Prismatic limits use metres. Joint axes are normalised when the design is validated.</p>
+      <div id="designerError" class="designer-error"></div>
+      <div class="modal-footer">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button id="designerApplyBtn" class="btn btn-primary">Apply to simulator</button>
+          <button id="designerSaveBtn" class="btn">Save design&hellip;</button>
+          <button id="designerLoadBtn" class="btn">Load design&hellip;</button>
+          <input id="designerLoadFile" type="file" accept=".json" class="hidden" />
+        </div>
+        <button id="designerCancelBtn" class="btn">Cancel</button>
+      </div>
+    </div>
+  </div>
 
   <script type="module" src="./studio.js"></script>
 </body>

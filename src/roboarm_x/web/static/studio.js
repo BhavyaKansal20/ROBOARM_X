@@ -3,16 +3,21 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
   PRESET_SPECS,
   makeCustomSpec,
+  validateCustomSpec,
   solveIK,
   generatePathLocal,
   runControlExperimentLocal,
   sampleWorkspaceLocal,
   parseAndValidateAiLocal,
   singularityFromSpec,
+  gravityNormEstimate,
+  CubePhysicsWorld,
 } from './robotics_engine.js';
 
 const SESSION_ID = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2));
 let hasPythonBackend = null; // null = probe once, true = FastAPI+PyBullet, false = Pure WebGL Static Engine
+const localPhysics = new CubePhysicsWorld();
+let cubeHeld = false;
 
 async function detectBackend() {
   if (hasPythonBackend !== null) return hasPythonBackend;
@@ -33,29 +38,39 @@ async function detectBackend() {
 
 function localApiDispatch(path, body) {
   if (path === '/api/robots/select') {
-    const spec = body.preset === 'Custom N-DOF'
-      ? makeCustomSpec(body.custom_dof || 5)
-      : (PRESET_SPECS[body.preset] || PRESET_SPECS['Industrial 6-DOF']);
+    let spec;
+    if (body.custom_spec) {
+      spec = validateCustomSpec(body.custom_spec);
+    } else if (body.preset === 'Custom N-DOF') {
+      spec = makeCustomSpec(body.custom_dof || 5);
+    } else {
+      spec = PRESET_SPECS[body.preset] || PRESET_SPECS['Industrial 6-DOF'];
+    }
+    localPhysics.reset();
     return {
       spec,
       positions: [...spec.default_pose],
       gripper_opening: spec.has_dual_jaw_gripper ? 1.0 : 0.0,
-      demo_objects: [],
+      demo_objects: localPhysics.getState(),
       backend: 'webgl-static',
     };
   }
   if (path === '/api/physics/sync') {
     const s = activeSpec ? singularityFromSpec(activeSpec, body.targets) : null;
+    const gNorm = activeSpec ? gravityNormEstimate(activeSpec, body.targets) : null;
+    const gripOpenVal = body.gripper_open ? 1.0 : 0.0;
+    const objs = activeSpec ? localPhysics.step(activeSpec, body.targets, gripOpenVal, 1 / 60) : localPhysics.getState();
     return {
       positions: [...body.targets],
-      gripper_opening: body.gripper_open ? 1.0 : 0.0,
-      demo_objects: [],
+      gripper_opening: gripOpenVal,
+      demo_objects: objs,
       fk: { singularity: s },
-      gravity_norm: null,
+      gravity_norm: gNorm,
     };
   }
   if (path === '/api/physics/reset_block') {
-    return { demo_objects: [{ position: [0.48, -0.25, 0.055], orientation_xyzw: [0, 0, 0, 1] }] };
+    localPhysics.reset();
+    return { demo_objects: localPhysics.getState() };
   }
   if (path === '/api/ik') {
     return solveIK(activeSpec, body.target_xyz, body.initial_positions, body.mode, body.elbow_up);
@@ -67,7 +82,7 @@ function localApiDispatch(path, body) {
     return runControlExperimentLocal(activeSpec, body);
   }
   if (path === '/api/workspace') {
-    return { points: sampleWorkspaceLocal(activeSpec, 1600) };
+    return { points: sampleWorkspaceLocal(activeSpec, 2000) };
   }
   if (path === '/api/ai/command') {
     return parseAndValidateAiLocal(body.text, activeSpec);
@@ -125,49 +140,87 @@ canvasHost.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(42, 1.33, 0.04, 24);
 camera.up.set(0, 0, 1);
-camera.position.set(1.20, -1.25, 0.96);
+camera.position.set(1.208, -1.331, 0.944);
 
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
-controls.dampingFactor = 0.10;
-controls.target.set(0.24, -0.02, 0.30);
+controls.dampingFactor = 0.12;
+controls.target.set(0.27, -0.04, 0.30);
 controls.minDistance = 0.45;
-controls.maxDistance = 4.2;
+controls.maxDistance = 4.5;
 controls.maxPolarAngle = Math.PI * 0.56;
 controls.update();
 
-// Studio Lighting
-scene.add(new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.9));
-const keyLight = new THREE.DirectionalLight(0xffffff, 2.2);
+// Studio Lighting (Matching _MESH_FS three-point robotics rig)
+scene.add(new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.95));
+const keyLight = new THREE.DirectionalLight(0xf6f9ff, 2.25);
 keyLight.position.set(2.4, -2.2, 3.8);
 keyLight.castShadow = true;
 keyLight.shadow.mapSize.set(1024, 1024);
 scene.add(keyLight);
 
-const fillLight = new THREE.DirectionalLight(0x70b8ff, 0.85);
+const fillLight = new THREE.DirectionalLight(0x73adff, 0.90);
 fillLight.position.set(-2.6, 2.0, 1.6);
 scene.add(fillLight);
 
-const rimLight = new THREE.DirectionalLight(0xa5d8ff, 0.55);
+const rimLight = new THREE.DirectionalLight(0xa6ccff, 0.60);
 rimLight.position.set(0.2, 2.8, 1.2);
 scene.add(rimLight);
 
-// Perspective Floor Grid in XY plane (Z = 0)
-const gridMain = new THREE.GridHelper(4.8, 24, 0xc8d4e6, 0x4b586e);
-gridMain.rotation.x = Math.PI / 2;
-gridMain.material.transparent = true;
-gridMain.material.opacity = 0.55;
-scene.add(gridMain);
+// Exact Perspective Anti-Aliased Shader Grid Matching gl_viewport.py (_GRID_VS / _GRID_FS)
+const gridMaterial = new THREE.ShaderMaterial({
+  transparent: true,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+  vertexShader: `
+    varying vec3 vWorld;
+    void main() {
+      vec4 world = modelMatrix * vec4(position, 1.0);
+      vWorld = world.xyz;
+      gl_Position = projectionMatrix * viewMatrix * world;
+    }
+  `,
+  fragmentShader: `
+    varying vec3 vWorld;
+    float gridFactor(vec2 coord, float spacing, float widthPx) {
+      vec2 scaled = coord / spacing;
+      vec2 grid = abs(fract(scaled - 0.5) - 0.5) / max(fwidth(scaled), vec2(1e-5));
+      float line = min(grid.x, grid.y);
+      return 1.0 - min(line / widthPx, 1.0);
+    }
+    void main() {
+      float r = length(vWorld.xy);
+      float horizonFade = 1.0 - smoothstep(1.6, 4.6, r);
+      if (horizonFade <= 0.002) discard;
 
-const shadowDisc = new THREE.Mesh(
-  new THREE.CircleGeometry(0.16, 36),
-  new THREE.MeshBasicMaterial({ color: 0x020305, transparent: true, opacity: 0.65 })
-);
-shadowDisc.position.z = 0.001;
-scene.add(shadowDisc);
+      float major = gridFactor(vWorld.xy, 0.18, 1.45);
+      float minor = gridFactor(vWorld.xy, 0.045, 1.0) * 0.22;
+
+      float shadow = smoothstep(0.08, 0.30, r);
+      vec3 lineCol = vec3(0.84, 0.88, 0.94);
+      float alpha = max(major * 0.80, minor * 0.38) * horizonFade * mix(0.28, 1.0, shadow);
+
+      vec2 axisD = abs(vWorld.xy) / max(fwidth(vWorld.xy), vec2(1e-5));
+      if (axisD.y < 1.5 && vWorld.x >= 0.0 && vWorld.x < 1.8) {
+        lineCol = mix(lineCol, vec3(0.98, 0.32, 0.34), 0.72);
+        alpha = max(alpha, 0.84 * horizonFade);
+      } else if (axisD.x < 1.5 && vWorld.y >= 0.0 && vWorld.y < 1.8) {
+        lineCol = mix(lineCol, vec3(0.24, 0.90, 0.52), 0.72);
+        alpha = max(alpha, 0.84 * horizonFade);
+      }
+
+      if (alpha <= 0.003) discard;
+      gl_FragColor = vec4(lineCol, alpha);
+    }
+  `,
+});
+const gridMain = new THREE.Mesh(new THREE.PlaneGeometry(11, 11), gridMaterial);
+gridMain.position.z = 0.0;
+scene.add(gridMain);
 
 // Materials (Signature Cobalt Blue, Pearl White, Gunmetal, Silver)
 const matBlue = new THREE.MeshStandardMaterial({ color: 0x1978f5, roughness: 0.34, metalness: 0.16 });
+const matBlueDeep = new THREE.MeshStandardMaterial({ color: 0x1056b5, roughness: 0.38, metalness: 0.22 });
 const matWhite = new THREE.MeshStandardMaterial({ color: 0xe9eef6, roughness: 0.38, metalness: 0.08 });
 const matSilver = new THREE.MeshStandardMaterial({ color: 0xa4b0bf, roughness: 0.25, metalness: 0.72 });
 const matGunmetal = new THREE.MeshStandardMaterial({ color: 0x262d38, roughness: 0.45, metalness: 0.55 });
@@ -185,12 +238,18 @@ let linkGroups = [];
 let ghostLinkGroups = [];
 let gripperRig = null;
 
-// Demo Cube, IK Target Sphere, Laser Drop-line, Axes, Trail, Path, Workspace Cloud
-const demoCube = new THREE.Mesh(
+// Signature Machined Two-Tone Amber + Gunmetal-Band Pickup Cube (mesh_factory.py)
+const demoCube = new THREE.Group();
+const cubeBodyMesh = new THREE.Mesh(
   new THREE.BoxGeometry(0.09, 0.09, 0.09),
-  new THREE.MeshStandardMaterial({ color: 0xf27c22, roughness: 0.35, metalness: 0.15 })
+  new THREE.MeshStandardMaterial({ color: 0xf28522, roughness: 0.34, metalness: 0.14 })
 );
-demoCube.position.set(0.48, -0.25, 0.055);
+const cubeBandMesh = new THREE.Mesh(
+  new THREE.BoxGeometry(0.0912, 0.0912, 0.015),
+  new THREE.MeshStandardMaterial({ color: 0x242a34, roughness: 0.45, metalness: 0.40 })
+);
+demoCube.add(cubeBodyMesh, cubeBandMesh);
+demoCube.position.set(0.48, -0.25, 0.045);
 scene.add(demoCube);
 
 const ikSphere = new THREE.Mesh(
@@ -200,8 +259,26 @@ const ikSphere = new THREE.Mesh(
 ikSphere.visible = false;
 scene.add(ikSphere);
 
-const baseAxes = new THREE.AxesHelper(0.14);
-const eeAxes = new THREE.AxesHelper(0.14);
+function makeAxisTriad(length = 0.38) {
+  const geom = new THREE.BufferGeometry();
+  const verts = new Float32Array([
+    0, 0, 0, length, 0, 0,
+    0, 0, 0, 0, length, 0,
+    0, 0, 0, 0, 0, length,
+  ]);
+  const cols = new Float32Array([
+    1.0, 0.28, 0.32, 1.0, 0.28, 0.32,
+    0.24, 0.92, 0.48, 0.24, 0.92, 0.48,
+    0.26, 0.62, 1.0, 0.26, 0.62, 1.0,
+  ]);
+  geom.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+  geom.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  return new THREE.LineSegments(geom, new THREE.LineBasicMaterial({ vertexColors: true }));
+}
+
+const baseAxes = makeAxisTriad(0.42);
+baseAxes.position.set(0, 0, 0.005);
+const eeAxes = makeAxisTriad(0.15);
 scene.add(baseAxes);
 scene.add(eeAxes);
 
@@ -212,9 +289,18 @@ function setLinePoints(obj, points) {
 
 const dropLine = new THREE.Line(
   new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
-  new THREE.LineBasicMaterial({ color: 0x4cc2ff, transparent: true, opacity: 0.85 })
+  new THREE.LineBasicMaterial({ color: 0x4cc2ff, transparent: true, opacity: 0.88 })
 );
 scene.add(dropLine);
+
+const groundCrosshair = new THREE.LineSegments(
+  new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(-0.04, 0, 0.003), new THREE.Vector3(0.04, 0, 0.003),
+    new THREE.Vector3(0, -0.04, 0.003), new THREE.Vector3(0, 0.04, 0.003),
+  ]),
+  new THREE.LineBasicMaterial({ color: 0x52e0ff, transparent: true, opacity: 0.95 })
+);
+scene.add(groundCrosshair);
 
 const trailPoints = [];
 const trailLine = new THREE.Line(
@@ -334,6 +420,11 @@ function buildBasePedestal(targetGroup, overrideMat = null) {
     }
   }
 
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.083, 0.088, 0.010, 36), mSilver);
+  collar.rotation.x = Math.PI / 2;
+  collar.position.z = 0.095;
+  targetGroup.add(collar);
+
   const turret = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.082, 0.065, 36), mBlue);
   turret.rotation.x = Math.PI / 2;
   turret.position.z = 0.128;
@@ -401,9 +492,12 @@ function buildRobotVisuals(spec) {
         g.add(beam);
 
         if (!isGhost && L > 0.095) {
-          const inlay = new THREE.Mesh(new THREE.BoxGeometry(L * 0.56, w0 * 1.04, w0 * 0.46), mW);
+          const inlay = new THREE.Mesh(new THREE.BoxGeometry(L * 0.58, w0 * 1.04, w0 * 0.44), mW);
           inlay.position.x = L * 0.5;
           g.add(inlay);
+          const stripe = new THREE.Mesh(new THREE.BoxGeometry(L * 0.42, w0 * 1.07, w0 * 0.14), matBlueDeep);
+          stripe.position.x = L * 0.5;
+          g.add(stripe);
         }
         const collar = new THREE.Mesh(new THREE.CylinderGeometry(w0 * 0.46, w0 * 0.46, 0.016, 24), mS);
         collar.rotation.z = Math.PI / 2;
@@ -504,6 +598,7 @@ function applyPoseToGroup(groups, spec, q, isMain = true) {
 
     const eePos = new THREE.Vector3().setFromMatrixPosition(eeMat);
     setLinePoints(dropLine, [eePos, new THREE.Vector3(eePos.x, eePos.y, 0.002)]);
+    groundCrosshair.position.set(eePos.x, eePos.y, 0.0);
 
     if (showTrail) {
       if (!trailPoints.length || eePos.distanceTo(trailPoints[trailPoints.length - 1]) > 0.01) {
@@ -598,6 +693,9 @@ function buildSliders(spec) {
       const val = joint.kind === 'revolute' ? (raw / 2) * Math.PI / 180 : raw / 1000;
       setJointTargetAt(idx, val, false);
     });
+    slider.addEventListener('change', () => {
+      if (recording) document.getElementById('addActionBtn').click();
+    });
 
     const lim = document.createElement('div');
     lim.className = 'joint-limits';
@@ -659,8 +757,34 @@ function updateTelemetryText() {
   }
 }
 
+function applyDemoObjects(demoObjects) {
+  if (demoObjects && demoObjects.length > 0) {
+    const obj = demoObjects[0];
+    demoCube.position.set(...obj.position);
+    demoCube.quaternion.set(...obj.orientation_xyzw);
+    const heldNow = Boolean(obj.held);
+    if (heldNow !== cubeHeld) {
+      cubeHeld = heldNow;
+      refreshModeBadge();
+    }
+    refreshStatusLabel();
+  }
+}
+
+function refreshStatusLabel() {
+  const st = document.getElementById('backendStatus');
+  if (!st) return;
+  if (estopActive) {
+    st.textContent = '\u25CF E-STOP';
+    st.classList.add('estop');
+    return;
+  }
+  st.classList.remove('estop');
+  st.textContent = hasPythonBackend ? '\u25CF PyBullet Live' : '\u25CF WebGL Live';
+}
+
 // ── PyBullet Sync (Throttled Coalesced Async) ─────────────────────────────────
-async function requestPhysicsSync(direct = false) {
+async function requestPhysicsSync(direct = false, steps = 4) {
   if (syncInFlight) {
     syncPending = true;
     return;
@@ -671,18 +795,14 @@ async function requestPhysicsSync(direct = false) {
       targets: previewTargets,
       gripper_open: previewGripperOpen,
       direct,
-      steps: 4,
+      steps,
       estop: estopActive,
     });
     if (!liveSync || estopActive) {
       actualPositions = res.positions;
     }
     gripperOpening = res.gripper_opening;
-    if (res.demo_objects && res.demo_objects.length > 0) {
-      const obj = res.demo_objects[0];
-      demoCube.position.set(...obj.position);
-      demoCube.quaternion.set(...obj.orientation_xyzw);
-    }
+    applyDemoObjects(res.demo_objects);
     if (res.fk?.singularity) {
       const s = res.fk.singularity;
       const cond = s.condition_number === null ? '\u221E (SINGULAR)' : s.condition_number.toFixed(2);
@@ -691,7 +811,7 @@ async function requestPhysicsSync(direct = false) {
     }
     if (res.gravity_norm !== null && res.gravity_norm !== undefined) {
       document.getElementById('gravityReadout').textContent =
-        `PyBullet Gravity Comp ||g(q)||: ${res.gravity_norm.toFixed(2)} N\u00B7m`;
+        `${hasPythonBackend ? 'PyBullet' : 'Analytical'} Gravity Comp ||g(q)||: ${res.gravity_norm.toFixed(2)} N\u00B7m`;
     }
   } catch (e) {
     // Non-fatal sync jitter
@@ -790,6 +910,8 @@ function quinticBlend(u) {
   return 10 * u ** 3 - 15 * u ** 4 + 6 * u ** 5;
 }
 
+let playbackTotalFrames = 0;
+
 function enqueueSequenceExecution() {
   if (estopActive || !actionSteps.length) return;
   playbackQueue = [];
@@ -811,14 +933,18 @@ function enqueueSequenceExecution() {
       curGrip = step.gripper_open;
     }
   });
+  playbackTotalFrames = playbackQueue.length;
   playbackRunning = playbackQueue.length > 0;
   updatePlaybackUi();
 }
 
 function stopPlayback() {
   playbackQueue = [];
+  playbackTotalFrames = 0;
   playbackRunning = false;
   actionSteps.forEach((s) => { s._playing = false; });
+  const fill = document.getElementById('seqProgressFill');
+  if (fill) fill.style.width = '0%';
   updatePlaybackUi();
   renderActions();
 }
@@ -832,7 +958,7 @@ function updatePlaybackUi() {
 
 function refreshModeBadge() {
   const badge = document.getElementById('modeBadge');
-  badge.classList.remove('recording', 'playing');
+  badge.classList.remove('recording', 'playing', 'holding');
   if (estopActive) {
     badge.textContent = '\u25CF E-STOP LATCHED';
     badge.classList.add('recording');
@@ -840,8 +966,11 @@ function refreshModeBadge() {
     badge.textContent = 'RECORDING MOTION';
     badge.classList.add('recording');
   } else if (playbackRunning) {
-    badge.textContent = '\u25CF EXECUTING SEQUENCE';
+    badge.textContent = cubeHeld ? '\u25CF EXECUTING \u2022 HOLDING BOX' : '\u25CF EXECUTING SEQUENCE';
     badge.classList.add('playing');
+  } else if (cubeHeld) {
+    badge.textContent = '\u25CF LIVE \u2022 HOLDING BOX';
+    badge.classList.add('holding');
   } else {
     badge.textContent = 'LIVE PHYSICS';
   }
@@ -856,9 +985,12 @@ function setGripperState(opened, syncBackend = true) {
 }
 
 // ── Robot Loading & Selection ─────────────────────────────────────────────────
-async function loadRobot(preset, customDof = 5) {
+async function loadRobot(preset, customDof = 5, customSpec = null) {
   stopPlayback();
-  const res = await api('/api/robots/select', { preset, custom_dof: customDof });
+  const payload = customSpec
+    ? { preset: 'Custom N-DOF', custom_dof: customSpec.joints.length, custom_spec: customSpec }
+    : { preset, custom_dof: customDof };
+  const res = await api('/api/robots/select', payload);
   activeSpec = res.spec;
   previewTargets = [...res.positions];
   actualPositions = [...res.positions];
@@ -873,6 +1005,7 @@ async function loadRobot(preset, customDof = 5) {
   buildRobotVisuals(activeSpec);
   setGripperState(activeSpec.has_dual_jaw_gripper, false);
   buildSliders(activeSpec);
+  applyDemoObjects(res.demo_objects);
 
   actionSteps = [{
     kind: 'pose',
@@ -886,13 +1019,16 @@ async function loadRobot(preset, customDof = 5) {
 
   document.getElementById('activeRobotTitle').textContent = `${activeSpec.name} \u2022 ${activeSpec.dof} AXES`;
   document.getElementById('elbowUpCheck').style.display = activeSpec.dof === 2 ? 'inline-flex' : 'none';
-  document.getElementById('backendStatus').textContent = `\u25CF ${res.backend === 'pybullet' ? 'PyBullet Live' : 'WebGL Live'}`;
+  refreshStatusLabel();
   const sing = singularityFromSpec(activeSpec, actualPositions);
   if (sing) {
     const cond = sing.condition_number === null ? '\u221E (SINGULAR)' : sing.condition_number.toFixed(2);
     document.getElementById('singularityReadout').textContent =
       `Rank: ${sing.rank}/3 | Cond #: ${cond} | \u03C3_min: ${sing.min_singular_value.toFixed(4)}`;
   }
+  const gNorm = gravityNormEstimate(activeSpec, actualPositions);
+  document.getElementById('gravityReadout').textContent =
+    `${hasPythonBackend ? 'PyBullet' : 'Analytical'} Gravity Comp ||g(q)||: ${gNorm.toFixed(2)} N\u00B7m`;
 
   const { eeMat } = computeLocalFK(activeSpec, actualPositions);
   const p = new THREE.Vector3().setFromMatrixPosition(eeMat);
@@ -1059,9 +1195,7 @@ document.getElementById('estopBtn').onclick = () => {
   const btn = document.getElementById('estopBtn');
   btn.textContent = estopActive ? 'RESUME' : 'E-STOP';
   btn.classList.toggle('estop-active', estopActive);
-  const st = document.getElementById('backendStatus');
-  st.textContent = estopActive ? '\u25CF E-STOP' : '\u25CF Online (PyBullet)';
-  st.classList.toggle('estop', estopActive);
+  refreshStatusLabel();
   refreshModeBadge();
   requestPhysicsSync(false);
 };
@@ -1073,8 +1207,14 @@ document.getElementById('liveSyncCheck').onchange = (e) => {
     requestPhysicsSync(false);
   }
 };
-document.getElementById('gripOpenBtn').onclick = () => setGripperState(true);
-document.getElementById('gripCloseBtn').onclick = () => setGripperState(false);
+document.getElementById('gripOpenBtn').onclick = () => {
+  setGripperState(true);
+  if (recording) document.getElementById('addActionBtn').click();
+};
+document.getElementById('gripCloseBtn').onclick = () => {
+  setGripperState(false);
+  if (recording) document.getElementById('addActionBtn').click();
+};
 document.getElementById('updateActionBtn').onclick = () => {
   if (selectedActionIdx >= 0 && selectedActionIdx < actionSteps.length && actionSteps[selectedActionIdx].kind === 'pose') {
     actionSteps[selectedActionIdx].targets = [...previewTargets];
@@ -1083,7 +1223,7 @@ document.getElementById('updateActionBtn').onclick = () => {
   }
   if (!estopActive) {
     actualPositions = [...previewTargets];
-    requestPhysicsSync(false);
+    requestPhysicsSync(true, 6);
   }
 };
 
@@ -1121,6 +1261,52 @@ document.getElementById('clearSeqBtn').onclick = () => {
   selectedActionIdx = 0;
   renderActions();
 };
+document.getElementById('pickDemoBtn').onclick = async () => {
+  if (estopActive || !activeSpec) return;
+  stopPlayback();
+  const c = demoCube.position;
+  const tx = Number(c.x.toFixed(3));
+  const ty = Number(c.y.toFixed(3));
+  const cz = Math.max(0.045, c.z);
+  const placeX = tx > 0.1 ? 0.36 : 0.48;
+  const placeY = ty < 0.0 ? 0.28 : -0.25;
+
+  const solvePose = async (xyz, seed) => {
+    const r = await api('/api/ik', {
+      target_xyz: xyz,
+      initial_positions: seed,
+      mode: 'dls',
+      elbow_up: true,
+    });
+    return r.positions;
+  };
+
+  try {
+    const qApproach = await solvePose([tx - 0.04, ty, cz + 0.24], actualPositions);
+    const qGrasp = await solvePose([tx - 0.055, ty, cz + 0.105], qApproach);
+    const qLift = await solvePose([tx - 0.04, ty, cz + 0.34], qGrasp);
+    const qCarry = await solvePose([placeX, placeY, 0.30], qLift);
+    const qPlace = await solvePose([placeX - 0.02, placeY, 0.15], qCarry);
+    const qHome = [...activeSpec.default_pose];
+
+    actionSteps = [
+      { kind: 'pose', label: 'ORIGIN (OPEN)', targets: [...actualPositions], gripper_open: true, duration_ms: 450 },
+      { kind: 'pose', label: 'APPROACH CUBE', targets: qApproach, gripper_open: true, duration_ms: 850 },
+      { kind: 'pose', label: 'LOWER TO CUBE', targets: qGrasp, gripper_open: true, duration_ms: 850 },
+      { kind: 'pose', label: 'GRASP BOX', targets: qGrasp, gripper_open: false, duration_ms: 550 },
+      { kind: 'pose', label: 'LIFT BOX', targets: qLift, gripper_open: false, duration_ms: 900 },
+      { kind: 'pose', label: 'CARRY ACROSS', targets: qCarry, gripper_open: false, duration_ms: 1100 },
+      { kind: 'pose', label: 'LOWER TO TABLE', targets: qPlace, gripper_open: false, duration_ms: 850 },
+      { kind: 'pose', label: 'RELEASE BOX', targets: qPlace, gripper_open: true, duration_ms: 550 },
+      { kind: 'pose', label: 'RETURN HOME', targets: qHome, gripper_open: true, duration_ms: 950 },
+    ];
+    selectedActionIdx = 0;
+    renderActions();
+    enqueueSequenceExecution();
+  } catch (err) {
+    document.getElementById('aiStatus').textContent = `Pick demo skipped: ${err.message}`;
+  }
+};
 document.getElementById('executeSeqBtn').onclick = () => {
   if (playbackRunning) stopPlayback();
   else enqueueSequenceExecution();
@@ -1148,12 +1334,12 @@ document.getElementById('loadSeqFile').onchange = async (e) => {
   }
 };
 
-// Camera Presets, Nudges & Scene Toggles
+// Camera Presets, Nudges & Scene Toggles (Exact gl_viewport.py match)
 function setCameraPreset(preset) {
-  if (preset === 'iso') { camera.position.set(1.20, -1.25, 0.96); controls.target.set(0.24, -0.02, 0.30); }
-  else if (preset === 'front') { camera.position.set(1.65, 0.0, 0.65); controls.target.set(0.22, 0, 0.32); }
-  else if (preset === 'side') { camera.position.set(0.24, -1.65, 0.65); controls.target.set(0.24, 0, 0.32); }
-  else if (preset === 'top') { camera.position.set(0.24, -0.05, 1.95); controls.target.set(0.24, 0, 0.15); }
+  if (preset === 'iso') { camera.position.set(1.208, -1.331, 0.944); controls.target.set(0.27, -0.04, 0.30); }
+  else if (preset === 'front') { camera.position.set(1.85, 0.0, 0.68); controls.target.set(0.22, 0, 0.34); }
+  else if (preset === 'side') { camera.position.set(0.24, -1.70, 0.68); controls.target.set(0.24, 0, 0.34); }
+  else if (preset === 'top') { camera.position.set(0.24, -0.02, 1.95); controls.target.set(0.24, 0, 0.15); }
   controls.update();
 }
 document.querySelectorAll('[data-preset]').forEach((b) => { b.onclick = () => setCameraPreset(b.dataset.preset); });
@@ -1178,7 +1364,7 @@ document.getElementById('toggleGridBtn').onclick = (e) => {
 };
 document.getElementById('toggleAxesBtn').onclick = (e) => {
   const vis = !baseAxes.visible;
-  baseAxes.visible = eeAxes.visible = vis;
+  baseAxes.visible = eeAxes.visible = groundCrosshair.visible = vis;
   e.target.classList.toggle('active', vis);
 };
 document.getElementById('toggleTrailBtn').onclick = (e) => {
@@ -1194,11 +1380,9 @@ document.getElementById('toggleGhostBtn').onclick = (e) => {
 document.getElementById('resetCubeBtn').onclick = async () => {
   trailPoints.length = 0;
   trailLine.visible = false;
+  cubeHeld = false;
   const res = await api('/api/physics/reset_block', {});
-  if (res.demo_objects?.length) {
-    demoCube.position.set(...res.demo_objects[0].position);
-    demoCube.quaternion.set(...res.demo_objects[0].orientation_xyzw);
-  }
+  applyDemoObjects(res.demo_objects);
 };
 
 // ── IK & Path Lab Actions ─────────────────────────────────────────────────────
@@ -1225,7 +1409,7 @@ async function solveCurrentIk() {
   syncSlidersFromArray(previewTargets);
   if (!estopActive) {
     actualPositions = [...previewTargets];
-    requestPhysicsSync(false);
+    requestPhysicsSync(true, 6);
   }
 }
 
@@ -1236,6 +1420,13 @@ document.getElementById('useEeBtn').onclick = () => {
   document.getElementById('ikX').value = p.x.toFixed(3);
   document.getElementById('ikY').value = p.y.toFixed(3);
   document.getElementById('ikZ').value = p.z.toFixed(3);
+};
+document.getElementById('cubeTargetBtn').onclick = () => {
+  const c = demoCube.position;
+  document.getElementById('ikX').value = (c.x - 0.055).toFixed(3);
+  document.getElementById('ikY').value = c.y.toFixed(3);
+  document.getElementById('ikZ').value = (Math.max(0.045, c.z) + 0.105).toFixed(3);
+  solveCurrentIk();
 };
 ['ikX', 'ikY', 'ikZ'].forEach((id) => {
   document.getElementById(id).addEventListener('change', () => {
@@ -1392,6 +1583,148 @@ async function submitAiCommand() {
 document.getElementById('aiSubmitBtn').onclick = submitAiCommand;
 document.getElementById('aiInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') submitAiCommand(); });
 
+// ── Per-Joint Robot Designer Modal (Matching Desktop RobotDesignerDialog) ──────
+function designerDefaultJoint(idx) {
+  const axes = [[0, 0, 1], [0, 1, 0], [1, 0, 0]];
+  const ax = axes[idx % 3];
+  return {
+    name: `joint_${idx + 1}`,
+    kind: 'revolute',
+    axis: ax,
+    lower: -Math.PI,
+    upper: Math.PI,
+    link_length: 0.22,
+    mass: 1.0,
+    max_velocity: 2.0,
+    max_force: 80.0,
+  };
+}
+
+function renderDesignerRows(joints) {
+  const tbody = document.getElementById('designerTbody');
+  tbody.innerHTML = '';
+  joints.forEach((j, idx) => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td style="color:#8fa1bc;text-align:center;">${idx + 1}</td>
+      <td><input data-col="name" type="text" value="${j.name}"></td>
+      <td><select data-col="kind"><option value="revolute"${j.kind === 'revolute' ? ' selected' : ''}>revolute</option><option value="prismatic"${j.kind === 'prismatic' ? ' selected' : ''}>prismatic</option></select></td>
+      <td><input data-col="ax" type="number" step="0.1" value="${j.axis[0]}"></td>
+      <td><input data-col="ay" type="number" step="0.1" value="${j.axis[1]}"></td>
+      <td><input data-col="az" type="number" step="0.1" value="${j.axis[2]}"></td>
+      <td><input data-col="lower" type="number" step="0.1" value="${Number(j.lower).toFixed(4)}"></td>
+      <td><input data-col="upper" type="number" step="0.1" value="${Number(j.upper).toFixed(4)}"></td>
+      <td><input data-col="len" type="number" step="0.02" value="${j.link_length}"></td>
+      <td><input data-col="mass" type="number" step="0.1" value="${j.mass}"></td>
+      <td><input data-col="vel" type="number" step="0.2" value="${j.max_velocity}"></td>
+      <td><input data-col="force" type="number" step="5" value="${j.max_force}"></td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
+function readDesignerRows() {
+  const rows = Array.from(document.querySelectorAll('#designerTbody tr'));
+  return rows.map((tr, idx) => {
+    const g = (col) => tr.querySelector(`[data-col="${col}"]`).value;
+    return {
+      name: g('name').trim() || `joint_${idx + 1}`,
+      kind: g('kind'),
+      axis: [Number(g('ax')), Number(g('ay')), Number(g('az'))],
+      lower: Number(g('lower')),
+      upper: Number(g('upper')),
+      link_length: Number(g('len')),
+      mass: Number(g('mass')),
+      max_velocity: Number(g('vel')),
+      max_force: Number(g('force')),
+    };
+  });
+}
+
+function openDesignerModal() {
+  if (!activeSpec) return;
+  document.getElementById('designerError').textContent = '';
+  document.getElementById('designerName').value = activeSpec.name;
+  document.getElementById('designerDof').value = String(activeSpec.dof);
+  document.getElementById('designerGripper').checked = Boolean(activeSpec.has_dual_jaw_gripper);
+  renderDesignerRows(activeSpec.joints);
+  document.getElementById('designerModal').classList.remove('hidden');
+}
+
+function closeDesignerModal() {
+  document.getElementById('designerModal').classList.add('hidden');
+}
+
+document.getElementById('designerBtn').onclick = openDesignerModal;
+document.getElementById('designerCloseX').onclick = closeDesignerModal;
+document.getElementById('designerCancelBtn').onclick = closeDesignerModal;
+document.getElementById('designerDof').onchange = (e) => {
+  const count = Math.max(1, Math.min(12, parseInt(e.target.value, 10) || 5));
+  e.target.value = String(count);
+  const current = readDesignerRows();
+  const next = Array.from({ length: count }, (_, idx) => (idx < current.length ? current[idx] : designerDefaultJoint(idx)));
+  renderDesignerRows(next);
+};
+
+document.getElementById('designerApplyBtn').onclick = async () => {
+  const errEl = document.getElementById('designerError');
+  errEl.textContent = '';
+  try {
+    const raw = {
+      name: document.getElementById('designerName').value,
+      description: 'User-designed serial manipulator.',
+      has_dual_jaw_gripper: document.getElementById('designerGripper').checked,
+      joints: readDesignerRows(),
+    };
+    const validated = validateCustomSpec(raw);
+    document.getElementById('robotSelector').value = 'Custom N-DOF';
+    document.getElementById('customDofInput').classList.remove('hidden');
+    document.getElementById('customDofInput').value = String(validated.dof);
+    await loadRobot('Custom N-DOF', validated.dof, validated);
+    document.getElementById('aiStatus').textContent = 'Custom robot design validated and loaded into 3D studio.';
+    closeDesignerModal();
+  } catch (err) {
+    errEl.textContent = err.message;
+  }
+};
+
+document.getElementById('designerSaveBtn').onclick = () => {
+  const errEl = document.getElementById('designerError');
+  errEl.textContent = '';
+  try {
+    const validated = validateCustomSpec({
+      name: document.getElementById('designerName').value,
+      description: 'User-designed serial manipulator.',
+      has_dual_jaw_gripper: document.getElementById('designerGripper').checked,
+      joints: readDesignerRows(),
+    });
+    const blob = new Blob([JSON.stringify(validated, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${validated.name.toLowerCase().replace(/\s+/g, '_')}.json`;
+    a.click();
+  } catch (err) {
+    errEl.textContent = err.message;
+  }
+};
+
+document.getElementById('designerLoadBtn').onclick = () => document.getElementById('designerLoadFile').click();
+document.getElementById('designerLoadFile').onchange = async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const errEl = document.getElementById('designerError');
+  errEl.textContent = '';
+  try {
+    const spec = validateCustomSpec(JSON.parse(await file.text()));
+    document.getElementById('designerName').value = spec.name;
+    document.getElementById('designerDof').value = String(spec.dof);
+    document.getElementById('designerGripper').checked = Boolean(spec.has_dual_jaw_gripper);
+    renderDesignerRows(spec.joints);
+  } catch (err) {
+    errEl.textContent = err.message;
+  }
+};
+
 // ── 60-120 FPS Animation & Resize Loop ────────────────────────────────────────
 function resizeRenderer() {
   const w = Math.max(300, canvasHost.clientWidth);
@@ -1407,11 +1740,14 @@ new ResizeObserver(resizeRenderer).observe(canvasHost);
 
 let fpsFrames = 0;
 let fpsLast = performance.now();
+let lastFrameMs = performance.now();
 let currentFps = 60;
 let uiFrame = 0;
 
 function animate(now) {
   requestAnimationFrame(animate);
+  const dt = Math.min(0.05, Math.max(0.004, (now - lastFrameMs) / 1000));
+  lastFrameMs = now;
 
   if (playbackQueue.length > 0 && !estopActive) {
     const frame = playbackQueue.shift();
@@ -1419,10 +1755,16 @@ function animate(now) {
     actualPositions = [...frame.targets];
     setGripperState(frame.gripper_open, false);
     syncSlidersFromArray(frame.targets);
-    if (uiFrame % 4 === 0) requestPhysicsSync(false);
+    if (uiFrame % 4 === 0 && hasPythonBackend) requestPhysicsSync(false);
 
     actionSteps.forEach((s, idx) => { s._playing = (idx === frame.stepIndex); });
     if (uiFrame % 6 === 0) renderActions();
+
+    const fill = document.getElementById('seqProgressFill');
+    if (fill && playbackTotalFrames > 0) {
+      const done = playbackTotalFrames - playbackQueue.length;
+      fill.style.width = `${Math.min(100, (done / playbackTotalFrames) * 100).toFixed(1)}%`;
+    }
 
     if (playbackQueue.length === 0) {
       if (document.getElementById('loopSeqCheck').checked) {
@@ -1440,6 +1782,14 @@ function animate(now) {
     const maxDiff = previewTargets.reduce((m, v, i) => Math.max(m, Math.abs(v - (actualPositions[i] || 0))), 0);
     ghostGroup.visible = showGhost && maxDiff > 0.015;
     if (ghostGroup.visible) applyPoseToGroup(ghostLinkGroups, activeSpec, previewTargets, false);
+
+    // Continuous 60 Hz cube dynamics & pinch-grasp carry
+    if (hasPythonBackend === false) {
+      const objs = localPhysics.step(activeSpec, actualPositions, gripperOpening, dt);
+      applyDemoObjects(objs);
+    } else if (hasPythonBackend === true && (cubeHeld || demoCube.position.z > 0.058)) {
+      if (uiFrame % 3 === 0) requestPhysicsSync(false);
+    }
   }
 
   controls.update();
@@ -1464,6 +1814,7 @@ function animate(now) {
 // Boot Studio
 (async () => {
   resizeRenderer();
+  await detectBackend();
   await loadRobot('Industrial 6-DOF');
   requestAnimationFrame(animate);
 })();
