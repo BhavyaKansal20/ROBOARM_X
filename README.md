@@ -3,21 +3,23 @@
   <h1>ROBOARM X — 3D Robotics Simulation, Kinematics &amp; Control Studio</h1>
   <p><strong>Hardware-Accelerated OpenGL 4.1 &amp; PyBullet Desktop Engineering Platform</strong></p>
 
+  [![Live Web Studio](https://img.shields.io/badge/Hugging%20Face-Live%203D%20Demo-FFD21E?style=for-the-badge&logo=huggingface&logoColor=000)](https://huggingface.co/spaces/BhavyaKansal20/ROBOARM_X)
   [![GitHub](https://img.shields.io/badge/GitHub-ROBOARM__X-181717?style=for-the-badge&logo=github)](https://github.com/BhavyaKansal20/ROBOARM_X)
   [![Python](https://img.shields.io/badge/Python-3.12-3776AB?style=for-the-badge&logo=python&logoColor=white)](pyproject.toml)
   [![Physics](https://img.shields.io/badge/Physics-PyBullet%203.2-orange?style=for-the-badge)](https://pybullet.org)
-  [![Renderer](https://img.shields.io/badge/3D%20GPU-OpenGL%204.1%20Metal-blue?style=for-the-badge)](src/roboarm_x/visualization/gl_viewport.py)
+  [![Renderer](https://img.shields.io/badge/3D%20GPU-WebGL%202%20%2F%20OpenGL%204.1-blue?style=for-the-badge)](src/roboarm_x/web/static/studio.js)
   [![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)](LICENSE)
 </div>
 
 ---
 
-**ROBOARM X** is a real-time 3D robotic-arm simulation, motion-planning, and closed-loop control studio designed around a single shared object-oriented model (`RobotModel`) and hardware-agnostic backend interface (`RobotBackend`). Conceived and engineered by **Bhavya Kansal** (Technical Lead) alongside the **ROBOARM X Project Team**, the platform combines **Apple Metal-backed OpenGL 4.1 CAD rendering**, **PyBullet rigid-body physics**, **analytical & numerical IK**, **RRT/RRT\* collision-free planning**, **live Matplotlib error telemetry**, and a **safety-gated local Ollama AI copilot**.
+**ROBOARM X** is a real-time 3D robotic-arm simulation, motion-planning, and closed-loop control studio designed around a single shared object-oriented model (`RobotModel`) and hardware-agnostic backend interface (`RobotBackend`). Conceived and engineered by **Bhavya Kansal** (Technical Lead) alongside the **ROBOARM X Project Team**, the platform combines **Apple Metal-backed OpenGL 4.1 CAD rendering** (plus a **60 FPS Three.js WebGL 2 Browser Studio** hosted live on Hugging Face Spaces), **PyBullet rigid-body physics**, **analytical & numerical IK**, **RRT/RRT\* collision-free planning**, **live error telemetry**, and a **safety-gated local AI copilot**.
 
 ---
 
 ## Live Resources & Documentation
 
+* 🌐 **Live 3D Web Studio (Hugging Face Spaces):** [https://huggingface.co/spaces/BhavyaKansal20/ROBOARM_X](https://huggingface.co/spaces/BhavyaKansal20/ROBOARM_X) ([Direct Fullscreen App](https://bhavyakansal20-roboarm-x.static.hf.space))
 * 💻 **GitHub Repository:** [https://github.com/BhavyaKansal20/ROBOARM_X](https://github.com/BhavyaKansal20/ROBOARM_X)
 * 📄 **Complete Case Study & PPT Guide (PDF):** [Project_CaseStudy.pdf](Project_CaseStudy.pdf)
 * 🏛 **Architecture & OOP Viva Map:** [docs/architecture.md](docs/architecture.md) · [docs/oop_viva.md](docs/oop_viva.md) · [docs/mathematics.md](docs/mathematics.md)
@@ -136,14 +138,15 @@ python -m pip install --upgrade pip setuptools wheel
 ```bash
 git clone https://github.com/BhavyaKansal20/ROBOARM_X.git
 cd ROBOARM_X
-python -m pip install -e ".[dev]"
+python -m pip install -e ".[dev,web]"
 ```
 
 ### 3. Verify Environment &amp; Launch Studio
 ```bash
 python scripts/diagnose.py
 pytest -q
-roboarm-x
+roboarm-x        # Native OpenGL 4.1 Desktop Studio
+roboarm-x-web    # Local 60 FPS FastAPI + PyBullet Web Studio
 ```
 
 ### 4. Optional Local AI Copilot (Ollama)

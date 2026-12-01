@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ROBOARM X | 3D Robotics Simulation &amp; Control Studio</title>
+  <link rel="icon" type="image/png" href="./logo.png" />
+  <link rel="stylesheet" href="./style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three.module.min.js",
+        "three/addons/controls/OrbitControls.js": "./vendor/OrbitControls.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <!-- Top Studio Navbar -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <img src="./logo.png" alt="ROBOARM X Logo" class="nav-logo" />
+      <span class="brand">ROBOARM X</span>
+      <nav class="nav-links">
+        <button class="nav-btn active" data-page="home">Home</button>
+        <button class="nav-btn" data-page="about">About Project</button>
+        <button class="nav-btn" data-page="team">Developer Team</button>
+      </nav>
+      <select id="robotSelector" class="select-input" title="Select Manipulator Topology">
+        <option value="Industrial 6-DOF">Industrial 6-DOF</option>
+        <option value="Redundant 7-DOF">Redundant 7-DOF</option>
+        <option value="Planar 2-Link">Planar 2-Link</option>
+        <option value="SCARA 4-DOF">SCARA 4-DOF</option>
+        <option value="Custom N-DOF">Custom N-DOF</option>
+      </select>
+      <input id="customDofInput" type="number" min="1" max="12" value="5" class="dof-input hidden" title="Custom DOF (1-12)" />
+    </div>
+    <div class="topbar-center">
+      <span id="activeRobotTitle">Industrial 6-DOF &bull; 6 AXES</span>
+    </div>
+    <div class="topbar-right">
+      <button id="homePoseBtn" class="btn">Home Pose</button>
+      <button id="zeroPoseBtn" class="btn">Zero Pose</button>
+      <button id="estopBtn" class="btn btn-danger">E-STOP</button>
+    </div>
+  </header>
+
+  <!-- Page 1: Home 3D Studio -->
+  <main id="page-home" class="page active">
+    <div class="studio-grid">
+      <!-- Column 1: Live 3D Three.js Viewport -->
+      <section id="viewportFrame" class="panel viewport-frame">
+        <div class="vp-hud-top">
+          <span id="eeHud" class="hud-pill">EE (+0.68, -0.28, +0.29) m &bull; 60 FPS</span>
+          <span id="modeBadge" class="mode-badge">LIVE PHYSICS</span>
+        </div>
+        <div id="canvasHost" class="canvas-host"></div>
+        <div class="vp-hud-bottom">
+          <span id="backendStatus" class="status-online">&#9679; Online</span>
+          <div class="vp-tools">
+            <button class="hud-tool" data-nudge="left" title="Orbit Left">&#9664;</button>
+            <button class="hud-tool" data-nudge="right" title="Orbit Right">&#9654;</button>
+            <button class="hud-tool" data-nudge="up" title="Orbit Up">&#9650;</button>
+            <button class="hud-tool" data-nudge="down" title="Orbit Down">&#9660;</button>
+            <button class="hud-tool" data-preset="iso">3/4</button>
+            <button class="hud-tool" data-preset="front">Front</button>
+            <button class="hud-tool" data-preset="side">Side</button>
+            <button class="hud-tool" data-preset="top">Top</button>
+            <button id="toggleGridBtn" class="hud-tool active">Grid</button>
+            <button id="toggleAxesBtn" class="hud-tool active">Axes</button>
+            <button id="toggleTrailBtn" class="hud-tool active">Trail</button>
+            <button id="toggleGhostBtn" class="hud-tool active">Ghost</button>
+            <button id="resetCubeBtn" class="hud-tool">Cube</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Column 2: Center PREVIEW / IK & PATH / CONTROL Panel -->
+      <section class="panel center-panel">
+        <div class="tab-bar">
+          <button class="tab-btn active" data-tab="preview">PREVIEW</button>
+          <button class="tab-btn" data-tab="ik">IK &amp; PATH</button>
+          <button class="tab-btn" data-tab="control">CONTROL</button>
+        </div>
+
+        <!-- Tab: PREVIEW -->
+        <div id="tab-preview" class="tab-pane active">
+          <div id="previewBox" class="preview-box">
+            <div class="preview-hdr">
+              <span>PREVIEW</span>
+              <label class="inline-check"><input type="checkbox" id="liveSyncCheck" checked /> LIVE SYNC</label>
+            </div>
+            <div id="jointSliders" class="joint-sliders-scroll"></div>
+            <div class="grip-section">
+              <div class="grip-title">GRIP</div>
+              <div class="grip-row">
+                <button id="gripOpenBtn" class="btn grip-btn active">OPEN</button>
+                <button id="gripCloseBtn" class="btn grip-btn">CLOSE</button>
+              </div>
+              <button id="updateActionBtn" class="btn update-btn">UPDATE</button>
+            </div>
+          </div>
+          <p class="hint-red">
+            Select an ACTION, then adjust PREVIEW slider values to assign them with UPDATE &mdash; or drag sliders in LIVE SYNC for instant 3D control.
+          </p>
+        </div>
+
+        <!-- Tab: IK & PATH -->
+        <div id="tab-ik" class="tab-pane">
+          <div class="lab-scroll">
+            <div class="lab-card">
+              <div class="lab-title">FORWARD KINEMATICS &bull; 4&times;4 MATRIX</div>
+              <div id="fkSummary" class="accent-val">EE: X +0.000 m Y +0.000 m Z +0.000 m</div>
+              <div id="fkMatrixGrid" class="fk-grid"></div>
+            </div>
+
+            <div class="lab-card">
+              <div class="lab-title-row">
+                <span class="lab-title">INVERSE KINEMATICS TARGET</span>
+                <button id="useEeBtn" class="btn btn-sm">Use EE</button>
+              </div>
+              <div class="xyz-grid">
+                <label>X (m)<input id="ikX" type="number" step="0.02" value="0.55" /></label>
+                <label>Y (m)<input id="ikY" type="number" step="0.02" value="0.00" /></label>
+                <label>Z (m)<input id="ikZ" type="number" step="0.02" value="0.32" /></label>
+              </div>
+              <div class="row-gap">
+                <select id="ikMode" class="select-input full">
+                  <option value="auto">Auto (Analytical 2R / DLS)</option>
+                  <option value="dls">Numerical Position IK</option>
+                  <option value="pose6d">Full 6D Pose IK</option>
+                </select>
+                <label class="inline-check"><input type="checkbox" id="elbowUpCheck" checked /> Elbow Up</label>
+              </div>
+              <div class="row-gap">
+                <label class="inline-check"><input type="checkbox" id="liveTrackCheck" /> Live Track</label>
+                <label class="inline-check"><input type="checkbox" id="clickSceneCheck" /> Click 3D Plane</label>
+              </div>
+              <div id="ikReachStatus" class="muted-note">&#9679; Ready &mdash; enter XYZ target or click 3D scene</div>
+              <button id="solveIkBtn" class="btn btn-primary full">SOLVE &amp; MOVE TO TARGET</button>
+            </div>
+
+            <div class="lab-card">
+              <div class="lab-title">TRAJECTORY &amp; RRT* PATH PLANNER</div>
+              <label>Path Type
+                <select id="pathKind" class="select-input full">
+                  <option value="line">Straight Line (Current &rarr; Target)</option>
+                  <option value="circle" selected>Circular Path</option>
+                  <option value="quintic">Quintic Joint Space</option>
+                  <option value="rrt">RRT (Collision-Free)</option>
+                  <option value="rrt_star">RRT* (Optimal)</option>
+                </select>
+              </label>
+              <div class="two-col">
+                <label>Radius (m)<input id="pathRadius" type="number" min="0.03" max="0.5" step="0.02" value="0.14" /></label>
+                <label>Plane
+                  <select id="pathPlane" class="select-input">
+                    <option value="XY">XY</option>
+                    <option value="XZ">XZ</option>
+                    <option value="YZ">YZ</option>
+                  </select>
+                </label>
+                <label>Duration (s)<input id="pathDuration" type="number" min="0.4" max="20" step="0.5" value="3.0" /></label>
+                <label>Samples<input id="pathSamples" type="number" min="12" max="240" step="4" value="72" /></label>
+              </div>
+              <div id="pathStatus" class="muted-note">No path generated yet.</div>
+              <div class="btn-row-3">
+                <button id="previewPathBtn" class="btn">Preview 3D</button>
+                <button id="runPathBtn" class="btn btn-primary">Run Path</button>
+                <button id="pathToActionsBtn" class="btn">+ Actions</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab: CONTROL -->
+        <div id="tab-control" class="tab-pane">
+          <div class="lab-scroll">
+            <div class="lab-card">
+              <div class="lab-title">CONTROLLER &amp; SPEED CLAMPING</div>
+              <div class="two-col">
+                <label>Controller
+                  <select id="ctrlKind" class="select-input">
+                    <option value="PID">PID</option>
+                    <option value="P">P</option>
+                    <option value="PI">PI</option>
+                    <option value="PD">PD</option>
+                    <option value="Computed Torque">Computed Torque</option>
+                  </select>
+                </label>
+                <label>Test Signal
+                  <select id="ctrlSource" class="select-input">
+                    <option value="step">Step Response</option>
+                    <option value="path">Active IK Path</option>
+                  </select>
+                </label>
+                <label>Kp<input id="ctrlKp" type="number" step="0.5" min="0" max="50" value="4.50" /></label>
+                <label>Ki<input id="ctrlKi" type="number" step="0.1" min="0" max="20" value="0.40" /></label>
+                <label>Kd<input id="ctrlKd" type="number" step="0.05" min="0" max="10" value="0.25" /></label>
+                <label>Speed Scale<input id="ctrlSpeed" type="number" step="0.1" min="0.1" max="2.0" value="1.00" /></label>
+              </div>
+              <div class="btn-row-2">
+                <button id="runCtrlBtn" class="btn btn-primary">RUN &amp; PLOT</button>
+                <button id="exportCsvBtn" class="btn">CSV</button>
+              </div>
+              <div id="ctrlMetrics" class="accent-val">Run a controller experiment to log &amp; plot tracking error.</div>
+            </div>
+
+            <div class="lab-card">
+              <div class="lab-title">TRACKING ERROR &amp; JOINT RESPONSE PLOT</div>
+              <canvas id="ctrlChartCanvas" width="340" height="230" class="chart-canvas"></canvas>
+            </div>
+
+            <div class="lab-card">
+              <div class="lab-title">SINGULARITY, DYNAMICS &amp; WORKSPACE</div>
+              <div id="singularityReadout" class="val-note">Rank: &mdash; | Cond #: &mdash; | &sigma;_min: &mdash;</div>
+              <div id="gravityReadout" class="muted-note">PyBullet Gravity Comp ||g(q)||: &mdash; N&middot;m</div>
+              <button id="workspaceBtn" class="btn full">Toggle 3D Workspace Cloud (1,600 pts)</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Column 3: ACTIONS Motion Sequencer + Compact Telemetry -->
+      <section class="right-col">
+        <div class="panel actions-panel">
+          <div class="actions-hdr">
+            <span class="actions-title">ACTIONS</span>
+            <div class="actions-btns">
+              <button id="recBtn" class="btn rec-btn">REC.</button>
+              <button id="addWaitBtn" class="btn">+ WAIT</button>
+              <button id="addActionBtn" class="btn">+ ACTION</button>
+            </div>
+          </div>
+          <div class="seq-io-row">
+            <button id="saveSeqBtn" class="btn btn-sm">Save Seq&hellip;</button>
+            <button id="loadSeqBtn" class="btn btn-sm">Load Seq&hellip;</button>
+            <button id="clearSeqBtn" class="btn btn-sm">Clear</button>
+            <label class="inline-check"><input type="checkbox" id="loopSeqCheck" /> Loop</label>
+            <input id="loadSeqFile" type="file" accept=".json" class="hidden" />
+          </div>
+          <div id="actionsList" class="actions-list"></div>
+          <button id="executeSeqBtn" class="btn execute-btn">EXECUTE</button>
+        </div>
+
+        <div class="panel telemetry-box">
+          <div class="lab-title">LIVE JOINT TELEMETRY</div>
+          <div id="telemetryReadout" class="telemetry-val">&mdash;</div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Bottom Command Copilot Bar -->
+    <footer class="panel copilot-bar">
+      <span class="lab-title">AI SAFETY COPILOT</span>
+      <input id="aiInput" type="text" class="ai-input" placeholder="e.g. Set joint 2 to -45 degrees, open gripper, close gripper, reset..." />
+      <button id="aiSubmitBtn" class="btn btn-primary">Validate &amp; Apply</button>
+      <span id="aiStatus" class="muted-note">Deterministic CommandValidator Gate</span>
+    </footer>
+  </main>
+
+  <!-- Page 2: About Project -->
+  <main id="page-about" class="page info-page">
+    <div class="info-hero panel">
+      <img src="./logo.png" alt="ROBOARM X Logo" class="info-logo" />
+      <div class="info-hero-text">
+        <h1>ROBOARM X &mdash; Robotic Arm Control and Simulation System</h1>
+        <p>An intelligent 3D robotic-arm simulation, kinematics, motion-planning, and control platform built in Python using OOP principles, PyBullet rigid-body physics, and real-time 3D WebGL / OpenGL rendering.</p>
+      </div>
+      <button class="btn btn-primary" data-jump-home="1">Open 3D Studio</button>
+    </div>
+
+    <div class="info-grid">
+      <article class="panel info-card">
+        <h2>1. Need of the Project</h2>
+        <p>Physical multi-axis robotic manipulators are expensive to procure and hazardous to test while kinematics, trajectory curves, or PID feedback gains are still under active development.</p>
+        <p><b>ROBOARM X</b> provides a safe, deterministic 3D engineering sandbox where students and researchers validate joint limits, workspace reachability, collision avoidance, and controller stability before connecting physical hardware.</p>
+      </article>
+      <article class="panel info-card">
+        <h2>2. Functional Capabilities</h2>
+        <ul>
+          <li><b>Multi-Topology Manipulators:</b> Industrial 6-DOF, Redundant 7-DOF, Planar 2-Link, SCARA 4-DOF, and Custom 1&ndash;12 DOF configurations.</li>
+          <li><b>Kinematics &amp; Jacobians:</b> Live 4&times;4 homogeneous matrices, geometric Jacobians, analytical 2R IK, numerical DLS position IK, and full 6D pose IK.</li>
+          <li><b>Trajectories &amp; RRT*:</b> Straight-line and circular Cartesian paths, quintic C&sup2; profiles, and PyBullet collision-checked RRT / RRT*.</li>
+          <li><b>Controllers &amp; Plotting:</b> Switchable P, PI, PD, PID, and Computed-Torque controllers with speed/angle clamping, CSV export, and live tracking plots.</li>
+        </ul>
+      </article>
+      <article class="panel info-card">
+        <h2>3. Object-Oriented Programming Architecture</h2>
+        <ul>
+          <li><b>Classes &amp; Composition:</b> <i>RobotModel</i> owns validated <i>RobotLink</i> and polymorphic <i>Joint</i> components alongside immutable <i>RobotSpec</i>/<i>JointSpec</i> dataclasses.</li>
+          <li><b>Encapsulation:</b> Atomic validation rejects NaN/Inf or out-of-range commands before reaching physics or actuators.</li>
+          <li><b>Abstraction &amp; Inheritance:</b> <i>Joint &rarr; RevoluteJoint / PrismaticJoint</i>; <i>RobotBackend &rarr; SimulationBackend &rarr; PyBulletBackend</i>; <i>Controller &rarr; PIDController &rarr; P/PI/PD</i>; <i>MotionPlanner &rarr; QuinticJointPlanner / RRTPlanner &rarr; RRTStarPlanner</i>.</li>
+          <li><b>Polymorphism:</b> Backends, controllers, and planners execute interchangeably through shared abstract interfaces.</li>
+        </ul>
+      </article>
+      <article class="panel info-card">
+        <h2>4. 3D CAD Engine, Sequencer &amp; Safety Gate</h2>
+        <ul>
+          <li><b>Dual 60 FPS Renderers:</b> OpenGL 4.1 Core Profile on desktop and Three.js WebGL 2 in the cloud, featuring cobalt/pearl CAD meshes and a 14-tooth meshing geared gripper.</li>
+          <li><b>Actions Sequencer:</b> Record poses (<i>REC.</i>), insert dwell waits, customize millisecond transition durations, save/load JSON, and run quintic playback.</li>
+          <li><b>Deterministic AI Gate:</b> Natural-language requests pass through <i>CommandValidator</i> before touching robot targets.</li>
+          <li><b>Safety Scope:</b> E-STOP implements a simulator software hold; physical motors always require certified hardware interlocks.</li>
+        </ul>
+      </article>
+    </div>
+  </main>
+
+  <!-- Page 3: Developer Team -->
+  <main id="page-team" class="page info-page">
+    <div class="info-hero panel">
+      <img src="./logo.png" alt="ROBOARM X Logo" class="info-logo" />
+      <div class="info-hero-text">
+        <h1>Developer Team &mdash; ROBOARM X Project Team</h1>
+        <p>Object-Oriented Programming Using Python &bull; Lab Instructor: Miss Vibhuti Sharma &bull; GitHub: <a href="https://github.com/BhavyaKansal20/ROBOARM_X" target="_blank" rel="noopener">BhavyaKansal20/ROBOARM_X</a></p>
+      </div>
+      <button class="btn btn-primary" data-jump-home="1">Open 3D Studio</button>
+    </div>
+
+    <div class="info-grid">
+      <article class="panel info-card team-lead">
+        <h2>Bhavya Kansal</h2>
+        <div class="role-lead">Roll No: 1025250279 &bull; Technical Lead &amp; Creator</div>
+        <p><b>Assigned Role:</b> Core Python OOP architecture, robotics modeling and kinematics (FK, analytical 2R &amp; numerical DLS/6D IK, geometric Jacobian, singularity &amp; workspace analysis), PyBullet physics &amp; dynamics, PID/Computed-Torque control, RRT/RRT* planning, OpenGL 4.1 &amp; WebGL 3D rendering engines, GUI integration, local AI safety gate, and system testing.</p>
+        <p><b>Links:</b> <a href="https://bhavyakansal.dev" target="_blank" rel="noopener">Portfolio (bhavyakansal.dev)</a> &middot; <a href="https://github.com/BhavyaKansal20" target="_blank" rel="noopener">GitHub (@BhavyaKansal20)</a></p>
+      </article>
+      <article class="panel info-card">
+        <h2>Tanish Jindal</h2>
+        <div class="role-sub">Roll No: 1025250165 &bull; GUI &amp; Testing Support</div>
+        <p><b>Assigned Role:</b> Desktop GUI widget organization and layout alignment across control panels, sliders, and action cards; executing guided interactive test steps across robot configurations; and reporting input validation or display rendering issues.</p>
+      </article>
+      <article class="panel info-card">
+        <h2>Saksham Singla</h2>
+        <div class="role-sub">Roll No: 1025250219 &bull; Testing &amp; Records Support</div>
+        <p><b>Assigned Role:</b> Executing verification checklists for joint limits, workspace reachability, and unreachable-target handling; capturing runtime verification screenshots across 3D simulation views; and organizing observed telemetry and controller outputs.</p>
+      </article>
+      <article class="panel info-card">
+        <h2>Gadiraju Vishnu Raju</h2>
+        <div class="role-sub">Roll No: 1025250276 &bull; Documentation &amp; Demo Support</div>
+        <p><b>Assigned Role:</b> Preparing environment setup and usage instructions, running the end-to-end live demonstration checklist, recording experiment observations, and formatting final technical documentation and presentation deliverables.</p>
+      </article>
+    </div>
+
+    <div class="panel info-card" style="margin-top:12px;">
+      <h2>Academic Supervision &amp; Case Study</h2>
+      <p><b>Lab Instructor:</b> Miss Vibhuti Sharma &mdash; Object-Oriented Programming Using Python Lab.</p>
+      <p><b>Source &amp; Documentation:</b> Hosted publicly on <a href="https://github.com/BhavyaKansal20/ROBOARM_X" target="_blank" rel="noopener">GitHub</a> with complete project architecture and presentation blueprint in <i>Project_CaseStudy.pdf</i>.</p>
+    </div>
+  </main>
+
+  <script type="module" src="./studio.js"></script>
+</body>
+</html>
